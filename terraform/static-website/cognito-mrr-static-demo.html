@@ -78,21 +78,7 @@
 
   <div class="grid">
     <section class="card">
-      <h2>3. What to say during the demo</h2>
-      <ol class="flow">
-        <li>Show the configured custom domain. This is the stable entry point the app uses.</li>
-        <li>Sign in while the primary Region is healthy.</li>
-        <li>Show the ID token claims and issuer.</li>
-        <li>Flip the Route 53 health check / failover control to unhealthy.</li>
-        <li>Sign out, then sign in again through the same custom domain.</li>
-        <li>Show that sign-in still works, while the application did not change its auth domain.</li>
-        <li>Try or describe write flows such as sign-up or password reset as degraded during failover.</li>
-        <li>Restore health and sign in again to show failback.</li>
-      </ol>
-    </section>
-
-    <section class="card">
-      <h2>4. Current token summary</h2>
+      <h2>3. Current token summary</h2>
       <div id="summary">
         <span class="pill warn">No token yet</span>
       </div>
