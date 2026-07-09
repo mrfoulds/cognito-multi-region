@@ -1,0 +1,396 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Cognito Multi-Region Auth Demo</title>
+  <style>
+    :root { font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: #111827; background: #f9fafb; }
+    body { margin: 0; padding: 32px; }
+    main { max-width: 1100px; margin: 0 auto; }
+    h1 { margin: 0 0 8px; font-size: 30px; }
+    h2 { margin: 0 0 12px; font-size: 20px; }
+    p { line-height: 1.5; }
+    .subtle { color: #4b5563; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 16px; margin-top: 20px; }
+    .card { background: white; border: 1px solid #e5e7eb; border-radius: 14px; padding: 18px; box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+    label { display: block; font-weight: 650; margin-top: 12px; }
+    input, textarea { width: 100%; box-sizing: border-box; margin-top: 6px; padding: 10px 12px; border: 1px solid #d1d5db; border-radius: 10px; font: inherit; }
+    textarea { min-height: 80px; }
+    button { border: 0; border-radius: 10px; padding: 10px 14px; font-weight: 700; cursor: pointer; margin: 8px 8px 0 0; background: #111827; color: white; }
+    button.secondary { background: #e5e7eb; color: #111827; }
+    button.warning { background: #92400e; }
+    button.danger { background: #991b1b; }
+    code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace; }
+    pre { white-space: pre-wrap; word-break: break-word; background: #111827; color: #f9fafb; border-radius: 12px; padding: 14px; overflow-x: auto; }
+    .pill { display: inline-block; border-radius: 999px; background: #e5e7eb; padding: 4px 10px; margin: 4px 4px 4px 0; font-size: 13px; font-weight: 700; }
+    .ok { background: #dcfce7; color: #166534; }
+    .warn { background: #fef3c7; color: #92400e; }
+    .bad { background: #fee2e2; color: #991b1b; }
+    .flow { counter-reset: step; }
+    .flow li { margin: 9px 0; }
+    .flow li::marker { font-weight: 700; }
+    .big { font-size: 22px; font-weight: 800; margin-top: 8px; }
+    .mono-line { overflow-wrap: anywhere; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+<main>
+  <h1>Cognito Multi-Region Auth Demo</h1>
+  <p class="subtle">A tiny static page for demonstrating Amazon Cognito User Pool multi-Region authentication failover with Hosted UI and OAuth authorization code flow with PKCE.</p>
+
+  <div class="grid">
+    <section class="card">
+      <h2>1. Demo configuration</h2>
+      <p class="subtle">Use the Cognito custom domain for the real failover demo. Use the primary or secondary prefix domain only for manual comparison testing.</p>
+
+      <label for="domain">Cognito auth domain</label>
+      <input id="domain" placeholder="https://auth.example.com" />
+
+      <label for="clientId">App client ID</label>
+      <input id="clientId" placeholder="1example23456789example" />
+
+      <label for="redirectUri">Callback / redirect URI</label>
+      <input id="redirectUri" />
+
+      <label for="logoutUri">Logout URI</label>
+      <input id="logoutUri" />
+
+      <label for="scope">Scopes</label>
+      <input id="scope" value="openid email profile" />
+
+      <button onclick="saveConfig()">Save config</button>
+      <button class="secondary" onclick="loadExample()">Load example placeholders</button>
+    </section>
+
+    <section class="card">
+      <h2>2. Authentication</h2>
+      <p class="subtle">The sign-in button redirects to Cognito Hosted UI with PKCE. The same static page handles the callback and exchanges the code for tokens.</p>
+      <button onclick="signIn()">Sign in with Cognito</button>
+      <button class="secondary" onclick="refreshTokens()">Refresh tokens</button>
+      <button class="warning" onclick="logout()">Hosted UI logout</button>
+      <button class="danger" onclick="clearLocal()">Clear local state</button>
+      <div id="status" class="big">Not signed in</div>
+      <div id="badges"></div>
+    </section>
+  </div>
+
+  <div class="grid">
+    <section class="card">
+      <h2>3. What to say during the demo</h2>
+      <ol class="flow">
+        <li>Show the configured custom domain. This is the stable entry point the app uses.</li>
+        <li>Sign in while the primary Region is healthy.</li>
+        <li>Show the ID token claims and issuer.</li>
+        <li>Flip the Route 53 health check / failover control to unhealthy.</li>
+        <li>Sign out, then sign in again through the same custom domain.</li>
+        <li>Show that sign-in still works, while the application did not change its auth domain.</li>
+        <li>Try or describe write flows such as sign-up or password reset as degraded during failover.</li>
+        <li>Restore health and sign in again to show failback.</li>
+      </ol>
+    </section>
+
+    <section class="card">
+      <h2>4. Current token summary</h2>
+      <div id="summary">
+        <span class="pill warn">No token yet</span>
+      </div>
+      <p class="subtle">The most useful claims for the platform demo are <code>iss</code>, <code>sub</code>, <code>email</code>, <code>token_use</code>, <code>auth_time</code>, <code>iat</code>, and <code>exp</code>.</p>
+    </section>
+  </div>
+
+  <section class="card" style="margin-top: 16px;">
+    <h2>Decoded ID token claims</h2>
+    <pre id="idClaims">No ID token yet.</pre>
+  </section>
+
+  <section class="card" style="margin-top: 16px;">
+    <h2>Decoded access token claims</h2>
+    <pre id="accessClaims">No access token yet.</pre>
+  </section>
+
+  <section class="card" style="margin-top: 16px;">
+    <h2>Raw operational details</h2>
+    <pre id="debug">Ready.</pre>
+  </section>
+</main>
+
+<script>
+  const configKeys = ["domain", "clientId", "redirectUri", "logoutUri", "scope"];
+
+  function log(message, data) {
+    const debug = document.getElementById("debug");
+    const current = debug.textContent === "Ready." ? "" : debug.textContent + "\n\n";
+    debug.textContent = current + `[${new Date().toISOString()}] ${message}` + (data ? `\n${typeof data === "string" ? data : JSON.stringify(data, null, 2)}` : "");
+  }
+
+  function defaultRedirectUri() {
+    return window.location.origin + window.location.pathname;
+  }
+
+  function init() {
+    document.getElementById("redirectUri").value = localStorage.getItem("redirectUri") || defaultRedirectUri();
+    document.getElementById("logoutUri").value = localStorage.getItem("logoutUri") || defaultRedirectUri();
+    for (const key of configKeys) {
+      const saved = localStorage.getItem(key);
+      if (saved) document.getElementById(key).value = saved;
+    }
+    renderTokens();
+    handleCallbackIfPresent();
+  }
+
+  function getConfig() {
+    const config = {};
+    for (const key of configKeys) {
+      config[key] = document.getElementById(key).value.trim();
+    }
+    config.domain = config.domain.replace(/\/$/, "");
+    return config;
+  }
+
+  function saveConfig() {
+    const config = getConfig();
+    for (const key of configKeys) localStorage.setItem(key, config[key]);
+    log("Saved config", config);
+  }
+
+  function loadExample() {
+    document.getElementById("domain").value = "https://auth.example.com";
+    document.getElementById("clientId").value = "replace-with-your-app-client-id";
+    document.getElementById("redirectUri").value = defaultRedirectUri();
+    document.getElementById("logoutUri").value = defaultRedirectUri();
+    document.getElementById("scope").value = "openid email profile";
+    saveConfig();
+  }
+
+  function requireConfig() {
+    saveConfig();
+    const config = getConfig();
+    const missing = Object.entries(config).filter(([_, value]) => !value).map(([key]) => key);
+    if (missing.length) throw new Error(`Missing configuration: ${missing.join(", ")}`);
+    if (!config.domain.startsWith("https://")) throw new Error("Cognito auth domain must start with https://");
+    return config;
+  }
+
+  function base64UrlEncode(buffer) {
+    const bytes = new Uint8Array(buffer);
+    let binary = "";
+    for (const byte of bytes) binary += String.fromCharCode(byte);
+    return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+
+  function randomString(byteLength = 64) {
+    const array = new Uint8Array(byteLength);
+    crypto.getRandomValues(array);
+    return base64UrlEncode(array);
+  }
+
+  async function sha256(value) {
+    const encoded = new TextEncoder().encode(value);
+    return crypto.subtle.digest("SHA-256", encoded);
+  }
+
+  async function signIn() {
+    try {
+      const config = requireConfig();
+      const verifier = randomString(64);
+      const challenge = base64UrlEncode(await sha256(verifier));
+      const state = randomString(24);
+      const nonce = randomString(24);
+      sessionStorage.setItem("pkce_verifier", verifier);
+      sessionStorage.setItem("oauth_state", state);
+      sessionStorage.setItem("oauth_nonce", nonce);
+
+      const params = new URLSearchParams({
+        response_type: "code",
+        client_id: config.clientId,
+        redirect_uri: config.redirectUri,
+        scope: config.scope,
+        state,
+        nonce,
+        code_challenge_method: "S256",
+        code_challenge: challenge,
+        prompt: "login"
+      });
+
+      const url = `${config.domain}/oauth2/authorize?${params.toString()}`;
+      log("Redirecting to authorize endpoint", url);
+      window.location.assign(url);
+    } catch (error) {
+      log("Sign-in error", error.message);
+      alert(error.message);
+    }
+  }
+
+  async function handleCallbackIfPresent() {
+    const params = new URLSearchParams(window.location.search);
+    if (params.has("error")) {
+      log("Cognito returned an error", Object.fromEntries(params.entries()));
+      history.replaceState({}, document.title, window.location.pathname);
+      return;
+    }
+    if (!params.has("code")) return;
+
+    try {
+      const returnedState = params.get("state");
+      const expectedState = sessionStorage.getItem("oauth_state");
+      if (!expectedState || returnedState !== expectedState) throw new Error("OAuth state mismatch. Clear local state and try again.");
+
+      const config = requireConfig();
+      const verifier = sessionStorage.getItem("pkce_verifier");
+      if (!verifier) throw new Error("Missing PKCE verifier. Start sign-in again from this page.");
+
+      const body = new URLSearchParams({
+        grant_type: "authorization_code",
+        client_id: config.clientId,
+        code: params.get("code"),
+        redirect_uri: config.redirectUri,
+        code_verifier: verifier
+      });
+
+      log("Exchanging authorization code for tokens at token endpoint.");
+      const response = await fetch(`${config.domain}/oauth2/token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body
+      });
+      const json = await response.json();
+      if (!response.ok) throw new Error(JSON.stringify(json));
+
+      localStorage.setItem("tokens", JSON.stringify({ ...json, received_at: Math.floor(Date.now() / 1000) }));
+      sessionStorage.removeItem("pkce_verifier");
+      sessionStorage.removeItem("oauth_state");
+      sessionStorage.removeItem("oauth_nonce");
+      history.replaceState({}, document.title, window.location.pathname);
+      log("Token exchange complete.");
+      renderTokens();
+    } catch (error) {
+      log("Callback handling error", error.message);
+      renderTokens();
+    }
+  }
+
+  async function refreshTokens() {
+    try {
+      const config = requireConfig();
+      const tokens = JSON.parse(localStorage.getItem("tokens") || "{}");
+      if (!tokens.refresh_token) throw new Error("No refresh token available. Sign in again.");
+
+      const body = new URLSearchParams({
+        grant_type: "refresh_token",
+        client_id: config.clientId,
+        refresh_token: tokens.refresh_token
+      });
+
+      const response = await fetch(`${config.domain}/oauth2/token`, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body
+      });
+      const json = await response.json();
+      if (!response.ok) throw new Error(JSON.stringify(json));
+
+      const merged = { ...tokens, ...json, refresh_token: json.refresh_token || tokens.refresh_token, received_at: Math.floor(Date.now() / 1000) };
+      localStorage.setItem("tokens", JSON.stringify(merged));
+      log("Refresh complete.");
+      renderTokens();
+    } catch (error) {
+      log("Refresh error", error.message);
+      alert(error.message);
+    }
+  }
+
+  function logout() {
+    try {
+      const config = requireConfig();
+      localStorage.removeItem("tokens");
+      const params = new URLSearchParams({
+        client_id: config.clientId,
+        logout_uri: config.logoutUri
+      });
+      const url = `${config.domain}/logout?${params.toString()}`;
+      log("Redirecting to Hosted UI logout", url);
+      window.location.assign(url);
+    } catch (error) {
+      log("Logout error", error.message);
+      alert(error.message);
+    }
+  }
+
+  function clearLocal() {
+    localStorage.removeItem("tokens");
+    sessionStorage.clear();
+    renderTokens();
+    log("Cleared local token/session state.");
+  }
+
+  function decodeJwt(token) {
+    if (!token) return null;
+    const parts = token.split(".");
+    if (parts.length < 2) return null;
+    const payload = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = payload.padEnd(payload.length + ((4 - payload.length % 4) % 4), "=");
+    return JSON.parse(decodeURIComponent(escape(atob(padded))));
+  }
+
+  function formatTime(epochSeconds) {
+    if (!epochSeconds) return "n/a";
+    return new Date(epochSeconds * 1000).toLocaleString();
+  }
+
+  function renderTokens() {
+    const raw = localStorage.getItem("tokens");
+    const status = document.getElementById("status");
+    const badges = document.getElementById("badges");
+    const idClaimsBox = document.getElementById("idClaims");
+    const accessClaimsBox = document.getElementById("accessClaims");
+    const summary = document.getElementById("summary");
+
+    if (!raw) {
+      status.textContent = "Not signed in";
+      badges.innerHTML = '<span class="pill warn">No local token</span>';
+      idClaimsBox.textContent = "No ID token yet.";
+      accessClaimsBox.textContent = "No access token yet.";
+      summary.innerHTML = '<span class="pill warn">No token yet</span>';
+      return;
+    }
+
+    const tokens = JSON.parse(raw);
+    const idClaims = decodeJwt(tokens.id_token);
+    const accessClaims = decodeJwt(tokens.access_token);
+    const now = Math.floor(Date.now() / 1000);
+    const expiry = idClaims?.exp || accessClaims?.exp;
+    const expired = expiry ? expiry < now : false;
+
+    status.textContent = expired ? "Signed in, token expired" : "Signed in";
+    badges.innerHTML = `
+      <span class="pill ${expired ? "bad" : "ok"}">${expired ? "Expired" : "Active"}</span>
+      <span class="pill">Token use: ${idClaims?.token_use || accessClaims?.token_use || "n/a"}</span>
+      <span class="pill">Expires: ${formatTime(expiry)}</span>
+    `;
+    idClaimsBox.textContent = idClaims ? JSON.stringify(idClaims, null, 2) : "No ID token returned. Check that the openid scope is requested.";
+    accessClaimsBox.textContent = accessClaims ? JSON.stringify(accessClaims, null, 2) : "No access token returned.";
+
+    const issuer = idClaims?.iss || accessClaims?.iss || "n/a";
+    const subject = idClaims?.sub || accessClaims?.sub || "n/a";
+    const email = idClaims?.email || "n/a";
+    const authTime = idClaims?.auth_time || accessClaims?.auth_time;
+    summary.innerHTML = `
+      <p><strong>Issuer:</strong></p><p class="mono-line"><code>${escapeHtml(issuer)}</code></p>
+      <p><strong>Subject:</strong> <code>${escapeHtml(subject)}</code></p>
+      <p><strong>Email:</strong> <code>${escapeHtml(email)}</code></p>
+      <p><strong>Auth time:</strong> ${formatTime(authTime)}</p>
+      <p><strong>Issued at:</strong> ${formatTime(idClaims?.iat || accessClaims?.iat)}</p>
+      <p><strong>Expires:</strong> ${formatTime(expiry)}</p>
+    `;
+  }
+
+  function escapeHtml(value) {
+    return String(value).replace(/[&<>'"]/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;" }[char]));
+  }
+
+  init();
+</script>
+</body>
+</html>
